@@ -223,7 +223,7 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
 <button id="burger">☰</button>
 <div id="appShell" hidden>
   <aside id="sidebar">
-    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.14</span></div></div>
+    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.15</span></div></div>
     <div id="nav"></div>
     <div class="foot">
       <div class="row"><span id="userChip" class="clip" style="max-width:130px"></span>
@@ -244,7 +244,50 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
    ================================================================ */
 const SUPA_URL = "https://qcsfmdlagrfhtjryombm.supabase.co";
 const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFjc2ZtZGxhZ3JmaHRqcnlvbWJtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI5OTIyOTMsImV4cCI6MjA5ODU2ODI5M30.UYSpJVyiQn7WIIzy9vZEpYzPV7Cs_PuPTo_1zoucOW4";
-const db = supabase.createClient(SUPA_URL, SUPA_KEY);
+/* ===== PHIÊN ĐĂNG NHẬP =====
+   Token đăng nhập sống ~1 giờ, thư viện tự gia hạn. Nhưng khi máy ngủ / để tab lâu / ĐỒNG HỒ MÁY LỆCH GIỜ,
+   máy chủ báo «JWT expired». Khi đó: tự xin token mới 1 lần rồi gửi lại đúng yêu cầu đó (người dùng không thấy lỗi).
+   Xin token mới không được (đăng xuất ở nơi khác, quá lâu) -> giữ nháp đơn đang nhập + hiện nút Đăng nhập lại. */
+let _refreshP = null, _authLostShown = false;
+const _isJwtExp = s => /jwt expired|PGRST303|PGRST301|invalid jwt|JWSError/i.test(String(s||""));
+function _jwtIat(tok){ try{ const p=JSON.parse(atob(String(tok).split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))); return Number(p.iat)||0; }catch(_){ return 0; } }
+/* Token vừa cấp: so giờ cấp (giờ máy chủ) với giờ máy này -> biết đồng hồ máy lệch bao nhiêu giây */
+function _noteClock(tok){ const iat=_jwtIat(tok); if(!iat) return; const sk=Math.round(Date.now()/1000-iat); try{ localStorage.setItem("ffm_clock_skew", String(sk)); }catch(_){} }
+function _clockNote(){ try{ const sk=Number(localStorage.getItem("ffm_clock_skew")||0); if(Math.abs(sk)<300) return "";
+    return `\nĐồng hồ máy tính này đang ${sk<0?"CHẬM":"NHANH"} khoảng ${Math.round(Math.abs(sk)/60)} phút so với giờ chuẩn — đây là nguyên nhân hay gặp của lỗi hết phiên. Bật «Đặt giờ tự động» (Windows: Cài đặt › Thời gian & ngôn ngữ › Đồng bộ ngay).`; }catch(_){ return ""; } }
+function _refreshOnce(){
+  if(!_refreshP) _refreshP = db.auth.refreshSession().then(r=>{ const t=r && r.data && r.data.session && r.data.session.access_token; if(t) _noteClock(t); return r; }, e=>({ error:e }))
+    .finally(()=>setTimeout(()=>{ _refreshP=null; }, 5000));
+  return _refreshP;
+}
+function _authLost(){
+  if(_authLostShown || typeof document==="undefined" || !document.body) return; _authLostShown=true;
+  try{ nrDraftSave(); }catch(_){}
+  const c=document.createElement("button"); c.className="btn"; c.id="authLostChip";
+  c.style.cssText="position:fixed;bottom:18px;right:18px;z-index:10000;background:#dc2626;color:#fff;border-color:#dc2626;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.25)";
+  c.textContent="🔐 Phiên đăng nhập đã hết — bấm để đăng nhập lại (dòng đơn đang nhập được giữ lại)";
+  c.onclick=async()=>{ try{ nrDraftSave(); }catch(_){} try{ await db.auth.signOut({ scope:"local" }); }catch(_){} location.reload(); };
+  document.body.appendChild(c);
+}
+async function _authFetch(input, init){
+  const res = await fetch(input, init);
+  try{
+    const url = typeof input==="string" ? input : ((input && input.url) || "");
+    if((res.status===401 || res.status===403) && /\/(rest|functions|storage)\/v1\//.test(url)){
+      const txt = await res.clone().text();
+      if(_isJwtExp(txt)){
+        const r = await _refreshOnce(); const tok = r && r.data && r.data.session && r.data.session.access_token;
+        if(tok){ const h = new Headers((init && init.headers) || {}); h.set("Authorization", "Bearer "+tok);
+          return fetch(input, Object.assign({}, init||{}, { headers:h })); }
+        _authLost();
+      }
+    }
+  }catch(_){}
+  return res;
+}
+const db = supabase.createClient(SUPA_URL, SUPA_KEY, { global:{ fetch:(a,b)=>_authFetch(a,b) } });
+/* Quay lại tab / máy thức dậy: kiểm tra phiên ngay (tự gia hạn nếu đã hết) */
+if(typeof document!=="undefined") document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && S && S.me) db.auth.getSession().catch(()=>{}); });
 
 /* ---------------- state ---------------- */
 const S = {
@@ -549,8 +592,9 @@ $("#btnLogin").onclick = async ()=>{
   const eb = $("#liErr"); if(eb) eb.textContent = "";
   if(!email || !password){ if(eb) eb.textContent = "⚠ Nhập email và mật khẩu."; return; }
   const btn = $("#btnLogin"); btn.disabled = true; const _t = btn.textContent; btn.textContent = "Đang đăng nhập…";
-  const { error } = await db.auth.signInWithPassword({ email, password });
+  const { data:_li, error } = await db.auth.signInWithPassword({ email, password });
   btn.disabled = false; btn.textContent = _t;
+  if(!error && _li && _li.session) _noteClock(_li.session.access_token);
   if(error){
     let m = error.message || String(error);
     if(/invalid login credentials/i.test(m)) m = "Sai email hoặc mật khẩu.";
@@ -571,7 +615,7 @@ $("#btnReg").onclick = async ()=>{
   $("#tabLogin").click();
 };
 
-async function logout(){ await db.auth.signOut(); location.reload(); }
+async function logout(){ try{ nrDraftSave(); }catch(_){} await db.auth.signOut(); location.reload(); }
 $("#btnLogout").onclick = logout;
 $("#btnLogoutPending").onclick = logout;
 
@@ -599,6 +643,9 @@ async function boot(){
   if(!session){ $("#authScreen").hidden = false; return; }
   S.user = session.user;
   const { data: me, error } = await db.from("profiles").select("*").eq("id", S.user.id).maybeSingle();
+  if(error && _isJwtExp((error.code||"")+" "+(error.message||""))){
+    try{ await db.auth.signOut({ scope:"local" }); }catch(_){}
+    return bootError("Phiên đăng nhập đã hết hạn — đăng nhập lại là dùng tiếp được."+_clockNote()); }
   if(error){ return bootError("Không đọc được hồ sơ ("+(error.code||"?")+"): "+(error.message||error)
     + "\nNếu là 'infinite recursion' -> chạy lại supabase-setup.sql. Nếu 'column ... does not exist' -> DB thiếu cột, cũng chạy lại setup."); }
   if(!me){ return bootError("Tài khoản đăng nhập được nhưng CHƯA có hồ sơ trong bảng profiles. Chạy SQL tạo hồ sơ (xem HUONG-DAN mục 'tạo admin')."); }
@@ -615,6 +662,8 @@ async function boot(){
   buildNav();
   let _v=localStorage.getItem("ffm_view"); if(!_v||!MENU.some(m=>m.id===_v&&canSee(m))) _v="dash"; go(_v);
   realtimeInit();
+  { const cn=_clockNote(); if(cn) setTimeout(()=>toast("⚠ "+cn.trim(), true), 1500); }
+  setTimeout(nrDraftOffer, 800);
 }
 /* ===== Realtime: 2 người cùng thấy cập nhật (cần bật publication trong Supabase) ===== */
 let _rtCh=null, _rtT=null, _rtPending=false;
@@ -2120,6 +2169,35 @@ async function claimCare(orderId){
    Theo góp ý seller: giữ thứ tự cột như sheet "Đơn đang đi"; Platform=TTS,
    Shipped by=TikTok Shipping, Seller Name = user đăng nhập -> ẨN, không phải điền. */
 let NR = []; // rows đang nhập
+/* Nháp các dòng đang nhập ở «Thêm đơn mới»: tự lưu trên máy này mỗi 3 giây (theo tài khoản),
+   để tải lại trang / hết phiên đăng nhập / lỡ tắt tab không mất dữ liệu đang gõ. */
+const NR_DRAFT_DAYS = 7; let _nrLast = "";
+const _nrKey = ()=> "ffm_nr_draft_" + ((S.me && S.me.id) || "");
+function nrDraftSave(){
+  try{ if(!S.me) return; const rows=NR.filter(r=>!r._saved && rowHasData(r));
+    const v=rows.length ? JSON.stringify({ t:Date.now(), rows }) : ""; if(v===_nrLast) return; _nrLast=v;
+    if(v) localStorage.setItem(_nrKey(), v); else localStorage.removeItem(_nrKey()); }catch(_){}
+}
+function _nrDraftGet(){ try{ const j=JSON.parse(localStorage.getItem(_nrKey())||"null");
+  return (j && Array.isArray(j.rows) && j.rows.length && Date.now()-Number(j.t) < NR_DRAFT_DAYS*864e5) ? j : null; }catch(_){ return null; } }
+function nrDraftOffer(){
+  if(!S.me || NR.some(r=>rowHasData(r))) return; const j=_nrDraftGet(); if(!j) return;
+  if(document.getElementById("nrDraftChip")) return;
+  const d=new Date(j.t), z=n=>String(n).padStart(2,"0");
+  const c=document.createElement("div"); c.id="nrDraftChip"; c.className="card";
+  c.style.cssText="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9999;border:2px solid var(--accent);display:flex;gap:8px;align-items:center;flex-wrap:wrap";
+  c.innerHTML=`📝 Có <b>${j.rows.length} dòng đơn mới chưa lưu</b> từ lúc ${z(d.getHours())}:${z(d.getMinutes())} ngày ${z(d.getDate())}/${z(d.getMonth()+1)}.
+    <button class="btn btn-p btn-sm" onclick="nrDraftRestore()">Khôi phục</button><button class="btn btn-sm" onclick="nrDraftDrop()">Bỏ</button>`;
+  document.body.appendChild(c);
+}
+function nrDraftRestore(){
+  const j=_nrDraftGet(); const c=document.getElementById("nrDraftChip"); if(c) c.remove(); if(!j) return;
+  NR = j.rows.map(r=>Object.assign(blankRow(), r, { _saved:false })); ensureBlank(); _nrLast="";
+  if(S.view==="new") renderNew(); else { S.showNew=true; go("orders"); }
+  toast(`Đã khôi phục ${j.rows.length} dòng — kiểm tra lại rồi bấm 💾 Lưu tất cả.`);
+}
+function nrDraftDrop(){ try{ localStorage.removeItem(_nrKey()); }catch(_){} _nrLast=""; const c=document.getElementById("nrDraftChip"); if(c) c.remove(); }
+if(typeof window!=="undefined"){ setInterval(()=>{ try{ nrDraftSave(); }catch(_){} }, 3000); window.addEventListener("beforeunload", ()=>{ try{ nrDraftSave(); }catch(_){} }); }
 function blankRow(){ return { order_id:"", date:today(), acc:"", label:"", cust:"", tmpl:"", ptype:"", fact:"", dim:"", sku:"", size:"", color:"", qty:1, listing:"", listingb:"", odesign:"", design:"", designb:"", conf:"0", note:"", tracking:"" }; }
 function rowHasData(r){ return !!(r.order_id||r.cust||r.tmpl||r.size||r.color||r.design||r.label||r.sku); }
 function ensureBlank(){ while(NR.length<2 || rowHasData(NR[NR.length-1]) || rowHasData(NR[NR.length-2])){ const r=blankRow(); const prev=NR[NR.length-1]; if(prev){ r.date=prev.date; r.acc=prev.acc; r.accname=prev.accname; } NR.push(r); } }
@@ -2554,7 +2632,7 @@ async function saveNewRows(){
     return fail(e);
   }
   window._savingNew=false;
-  buildRows(); NR = [blankRow(), blankRow()];
+  buildRows(); NR = [blankRow(), blankRow()]; try{ nrDraftSave(); }catch(_){}
   toast(`Đã lưu ${nOrders} đơn mới, ${nItems} sản phẩm.`); go("orders");
 }
 
