@@ -223,7 +223,7 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
 <button id="burger">☰</button>
 <div id="appShell" hidden>
   <aside id="sidebar">
-    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.19</span></div></div>
+    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.20</span></div></div>
     <div id="nav"></div>
     <div class="foot">
       <div class="row"><span id="userChip" class="clip" style="max-width:130px"></span>
@@ -1723,22 +1723,30 @@ async function exportOrdersCsv(){
 /* ============ FORM EXPORT THEO XƯỞNG ============ */
 const FORM_FIELDS = [
   {k:"",label:"— để trống —"},
-  {k:"order_id",label:"Order ID"},{k:"order_date",label:"Ngày order"},{k:"platform",label:"Platform (sàn)"},
+  {k:"order_id",label:"Order ID"},{k:"parent_id",label:"Parent ID (SP thứ 2+ cùng đơn → Order ID)"},{k:"order_date",label:"Ngày order"},{k:"order_date_iso",label:"Ngày order (YYYY-MM-DD)"},{k:"platform",label:"Platform (sàn)"},
   {k:"selling_account",label:"TK bán"},{k:"seller",label:"Seller"},
-  {k:"customer_name",label:"Tên khách"},{k:"customer_phone",label:"SĐT khách"},{k:"customer_address",label:"Địa chỉ khách"},
+  {k:"customer_name",label:"Tên khách"},{k:"first_name",label:"Tên (First name)"},{k:"last_name",label:"Họ (Last name)"},
+  {k:"addr1",label:"Địa chỉ dòng 1 (số nhà, đường)"},{k:"addr2",label:"Địa chỉ dòng 2 (Apt/Suite)"},{k:"city",label:"Thành phố"},{k:"state",label:"Bang (2 chữ)"},{k:"zip",label:"ZIP"},{k:"country",label:"Quốc gia (US)"},{k:"customer_phone",label:"SĐT khách"},{k:"customer_address",label:"Địa chỉ khách"},
   {k:"product_name",label:"Tên sản phẩm"},{k:"product_type",label:"Product Type"},{k:"dimension",label:"Dimension"},
-  {k:"sku",label:"SKU"},{k:"listing_link",label:"Link SP / Mockup"},{k:"listing_link_back",label:"Mockup mặt sau (Link SP sau)"},{k:"size",label:"Size"},{k:"color",label:"Color"},{k:"quantity",label:"Số lượng"},
+  {k:"sku",label:"SKU"},{k:"listing_link",label:"Link SP / Mockup"},{k:"listing_link_back",label:"Mockup mặt sau (Link SP sau)"},{k:"size",label:"Size"},{k:"color",label:"Color"},{k:"color_title",label:"Color (viết hoa chữ đầu: Forest Green)"},{k:"quantity",label:"Số lượng"},
   {k:"design_link",label:"Link Design (mặt trước)"},{k:"design_link_back",label:"Link Design mặt sau"},{k:"order_design_code",label:"Order Design"},{k:"confirm",label:"Trạng thái Design"},
   {k:"item_note",label:"Note SP"},{k:"seller_note",label:"Note đơn"},
   {k:"factory_name",label:"Tên xưởng"},{k:"factory_order_id",label:"Order FFM"},
   {k:"tracking",label:"Tracking"},{k:"tracking_status",label:"Track status"},{k:"carrier",label:"Carrier"},
   {k:"pushed_at",label:"Ngày đẩy"},{k:"deadline_ship",label:"Deadline ship"},
+  {k:"const_0",label:"Số 0 (cố định)"},{k:"const_1",label:"Số 1 (cố định)"},{k:"const_standard",label:"Chữ «Standard» (cố định)"},
   {k:"cost",label:"Chi phí"},{k:"currency",label:"Tiền tệ"},{k:"label_link",label:"Link Label"},{k:"label_fee",label:"Phí Label"},
 ];
 const FORM_GET = {
   order_id:(o,it)=>o.platform_order_id, order_date:(o,it)=>fmtD(o.order_date), platform:(o,it)=>o.platform,
   selling_account:(o,it)=>maps.sellAcc[o.selling_account_id]?.name, seller:(o,it)=>sellerName(o),
   customer_name:(o,it)=>o.customer_name, customer_phone:(o,it)=>o.customer_contact, customer_address:(o,it)=>o.customer_address,
+  first_name:(o,it)=>_nameSplit(o.customer_name)[0], last_name:(o,it)=>_nameSplit(o.customer_name)[1],
+  addr1:(o,it)=>parseAddr(o.customer_address).a1, addr2:(o,it)=>parseAddr(o.customer_address).a2, city:(o,it)=>parseAddr(o.customer_address).city,
+  state:(o,it)=>parseAddr(o.customer_address).state, zip:(o,it)=>parseAddr(o.customer_address).zip, country:(o,it)=>o.customer_address?parseAddr(o.customer_address).country:"",
+  order_date_iso:(o,it)=>String(o.order_date||"").slice(0,10), parent_id:(o,it)=>"",
+  color_title:(o,it)=>String(it?.color||"").trim().toLowerCase().replace(/(^|[\s\/-])([a-z])/g,(m,a,b)=>a+b.toUpperCase()),
+  const_0:()=>0, const_1:()=>1, const_standard:()=>"Standard",
   product_name:(o,it)=>it?.product_title||itemLabel(it), product_type:(o,it)=>it?.product_type, dimension:(o,it)=>it?.dimension,
   sku:(o,it)=>it?.sku_phoi, listing_link:(o,it)=>it?.listing_link, size:(o,it)=>it?.size, color:(o,it)=>it?.color, quantity:(o,it)=>it?.quantity,
   design_link:(o,it)=>it?.design_link, design_link_back:(o,it)=>it?.design_link_back,
@@ -1752,31 +1760,82 @@ const FORM_GET = {
 };
 /* Cột form xưởng -> lấy dữ liệu gì, có SỬA các map sai đã lưu từ trước (07/12/2026: mọi cột Mockup bị để trống,
    cột Design BACK / tay áo / mũ… lấy nhầm design MẶT TRƯỚC, Address line 2 lặp lại cả địa chỉ). Map người dùng chọn khác thì giữ nguyên. */
-const _FORM_PART=/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside/;
-function formEff(c){
+const _FORM_PART=/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside|special/;
+const _FORM_SPLIT=new Set(["first_name","last_name","addr1","addr2","city","state","zip","country"]);
+function formEff(c, cols){
   const f=c.f||"", t=String(c.h||"").trim().toLowerCase(), g=formGuess(t);
+  /* form cũ: «First name» lấy cả họ tên, «Address line 1» lấy cả địa chỉ, City/State/Zip để trống -> tách đúng cột
+     (addr1 chỉ tách khi form CÓ cột City, không thì giữ cả địa chỉ để không mất thành phố) */
+  if(_FORM_SPLIT.has(g) && (!f || f==="customer_name" || f==="customer_address")){
+    if((g!=="addr1" && g!=="addr2") || (cols||[]).some(x=>formGuess(String(x.h||"").toLowerCase())==="city")) return g;
+    return g==="addr1" ? (f||"customer_address") : ""; }
   if(!f && (g==="listing_link" || g==="listing_link_back")) return g;
   if(f==="design_link"){ if(g==="design_link_back" || g==="listing_link" || g==="listing_link_back") return g;
     if(_FORM_PART.test(t)) return ""; }
   if(f==="listing_link" && g==="listing_link_back") return g;
-  if(f==="customer_address" && /address.*2|line\s*2/.test(t)) return "";
   return f;
 }
-function fieldVal(k,o,it){ const g=FORM_GET[k]; if(!g) return ""; const v=g(o,it); return v==null?"":String(v); }
+/* ===== Tách địa chỉ Mỹ cho form xưởng (Menprint, Printposs… đòi Address 1/2, City, State, ZIP riêng) =====
+   Dạng gặp trên dữ liệu thật: Walmart «số đường, City, ST 12345» (có thể thêm «, Apt 2»), hoặc «số đường City, ST 12345»;
+   TikTok «số đường, City,State,US, 12345». */
+const US_STATES={alabama:"AL",alaska:"AK",arizona:"AZ",arkansas:"AR",california:"CA",colorado:"CO",connecticut:"CT",delaware:"DE",florida:"FL",georgia:"GA",hawaii:"HI",idaho:"ID",illinois:"IL",indiana:"IN",iowa:"IA",kansas:"KS",kentucky:"KY",louisiana:"LA",maine:"ME",maryland:"MD",massachusetts:"MA",michigan:"MI",minnesota:"MN",mississippi:"MS",missouri:"MO",montana:"MT",nebraska:"NE",nevada:"NV","new hampshire":"NH","new jersey":"NJ","new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND",ohio:"OH",oklahoma:"OK",oregon:"OR",pennsylvania:"PA","rhode island":"RI","south carolina":"SC","south dakota":"SD",tennessee:"TN",texas:"TX",utah:"UT",vermont:"VT",virginia:"VA",washington:"WA","west virginia":"WV",wisconsin:"WI",wyoming:"WY","district of columbia":"DC","puerto rico":"PR",guam:"GU","virgin islands":"VI","armed forces americas":"AA","armed forces europe":"AE","armed forces pacific":"AP"};
+const _ST_CODES=new Set(Object.values(US_STATES));
+function _stCode(x){ const s=String(x||"").trim().replace(/\.$/,""); if(/^[A-Za-z]{2}$/.test(s) && _ST_CODES.has(s.toUpperCase())) return s.toUpperCase(); return US_STATES[s.toLowerCase().replace(/\s+/g," ")]||""; }
+/* hậu tố tên đường: «mạnh» (gần như chắc là tên đường) và «yếu» (cũng hay là chữ đầu tên thành phố: Lake, Park, Point…) */
+const _ST_SUF=/^(st|street|ave|av|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|way|pl|place|cir|circle|pkwy|parkway|hwy|highway|trl|trail|ter|terrace|loop|pike|sq|square|xing|cv|cove|aly|alley|rte|route|plz|trce|trace|cres|crescent|expy|fwy|tpke|turnpike|ests|blvd)\.?$/i;
+const _ST_WEAK=/^(run|path|row|pt|point|walk|rdg|ridge|hl|hill|bnd|bend|holw|hollow|crk|creek|hts|heights|plaza|crst|crossing|grv|grove|pass|park|mnr|manor|vw|view|blf|bluff|estates|est|lk|lake|mdws|meadows|hbr|harbor)\.?$/i;
+const _DIR=/^(n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)\.?$/i;
+function _splitStreetCity(s){
+  const t=String(s||"").trim().split(/\s+/); let cut=-1;
+  for(let i=1;i<t.length-1;i++){ if(_ST_SUF.test(t[i])) cut=i; }
+  let weak=false; if(cut<0){ for(let i=1;i<t.length-1;i++){ if(_ST_WEAK.test(t[i])) cut=i; } weak=cut>=0; }
+  if(cut<0) return [s,"",true];
+  let k=cut+1;
+  while(k<t.length-1){ if(_DIR.test(t[k])) { k++; continue; }
+    if(/^(apt|apartment|unit|ste|suite|#|bldg|lot|rm|room|fl|floor|spc|space|trlr)\.?$/i.test(t[k])){ k+=2; continue; }
+    if(/^#\S+$/.test(t[k]) || /^\d+[a-z]?$/i.test(t[k])){ k++; continue; } break; }
+  return k<t.length ? [t.slice(0,k).join(" "), t.slice(k).join(" "), weak] : [s,"",true];
+}
+const _addrCache=new Map();
+function parseAddr(s){
+  const raw=String(s||"").replace(/\s+/g," ").trim(); if(_addrCache.has(raw)) return _addrCache.get(raw);
+  const R={a1:"",a2:"",city:"",state:"",zip:"",country:raw?"US":""};
+  let p=raw.split(",").map(x=>x.trim()).filter(Boolean);
+  p=p.filter(x=>!/^(us|usa|u\.s\.a?\.?|united states( of america)?)$/i.test(x) && !/^[*.\-]+$/.test(x) && !/^(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}$/.test(x));
+  let m, last=p[p.length-1]||"";
+  if((m=/^\d{5}(-\d{4})?$/.exec(last))){ R.zip=m[0]; p.pop(); const st=_stCode(p[p.length-1]); if(st && p.length>1){ R.state=st; p.pop(); } }
+  else if((m=/^(.*?)\s+(\d{5}(?:-\d{4})?)$/.exec(last)) && _stCode(m[1])){ R.state=_stCode(m[1]); R.zip=m[2]; p.pop(); }
+  else if(_stCode(last) && p.length>2){ R.state=_stCode(last); p.pop(); }
+  if(p.length>=2){ R.city=p.pop();
+    /* «Apt 5 Springfield» (số phòng dính tên TP) -> tách */
+    const u=/^((?:apt|apartment|unit|ste|suite|lot|bldg|rm|room|#)\.?\s*#?\s*[\w-]+)\s+(\D.*)$/i.exec(R.city); if(u){ p.push(u[1]); R.city=u[2]; }
+    /* «Tên công ty, 123 Main St, …» -> dòng 1 là số nhà + đường, công ty xuống dòng 2 */
+    if(p.length>=2 && !/\d/.test(p[0]) && /^\d/.test(p[1])){ const co=p.shift(); p.splice(1,0,co); }
+    R.a1=p.shift(); R.a2=p.join(", "); if(/\d/.test(R.city)) R.unsure=true; }
+  else if(p.length===1){ const sc=_splitStreetCity(p[0]); R.a1=sc[0]; R.city=sc[1]; R.guess=true; R.unsure=!!sc[2]; }
+  _addrCache.set(raw,R); return R;
+}
+function _nameSplit(n){ const t=String(n||"").trim().replace(/\s+/g," "); const i=t.indexOf(" "); return i<0?[t,""]:[t.slice(0,i), t.slice(i+1)]; }
+function fieldVal(k,o,it){ const g=FORM_GET[k]; if(!g) return ""; const v=g(o,it); return v==null?"":(typeof v==="number"?v:String(v)); }
 const FORM_GUESS = [
+  [/parent/, "parent_id"],
   [/order\s*id|order_?id|order\s*number|^id$/, "order_id"],
-  [/tracking\s*status/, "tracking_status"], [/tracking|\btrack\b/, "tracking"], [/carrier/, "carrier"],
+  [/push\s*track|additional\s*service/, ""], [/tracking\s*status/, "tracking_status"], [/tracking|\btrack\b/, "tracking"], [/carrier/, "carrier"],
   [/shipping\s*label|label/, "label_link"],
+  [/order\s*source|\bsource\b|platform|channel|sàn/, "platform"],
+  [/product\s*code|style\s*code/, "sku"],
   [/product'?s?\s*type|product\s*type/, "product_type"],
   [/product'?s?\s*name|product\s*name|title|tên sản phẩm|\bproduct\b/, "product_name"],
-  [/first\s*name/, "customer_name"], [/last\s*name/, ""],
+  [/first\s*name|given\s*name/, "first_name"], [/last\s*name|surname|family\s*name/, "last_name"],
   [/shipping\s*name|recipient|full\s*name|customer\s*name|^name$/, "customer_name"],
-  [/phone|telephone|sđt|điện thoại/, "customer_phone"], [/address.*2|line\s*2|\bapt\b|suite/, ""], [/address/, "customer_address"],
-  [/city|state|region|province|zip|post\s*code|postcode|country|zipcode/, ""],
+  [/phone|telephone|sđt|điện thoại/, "customer_phone"],
+  [/address.*(2|two)|line\s*2|\bapt\b|suite/, "addr2"], [/address.*(1|one)|line\s*1|street/, "addr1"], [/address/, "customer_address"],
+  [/\bcity\b|thành phố/, "city"], [/state|region|province|bang/, "state"], [/zip|post\s*code|postcode|postal/, "zip"], [/country/, "country"],
+  [/^is\s/, "const_0"], [/e-?mail/, ""], [/print\s*size|service|technology|công nghệ/, ""], [/shipping\s*method/, ""],
   [/order\s*design/, "order_design_code"],
-  [/mock.?up.*(back|sau)|(back|sau).*mock.?up/, "listing_link_back"], [/mock.?up|\bimage\b|ảnh|listing/, "listing_link"],
-  [/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside/, ""],
-  [/design.*back|back.*design|design.*sau/, "design_link_back"], [/design/, "design_link"],
+  [/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside|special/, ""],
+  [/mock.?up.*(back|sau)|(back|sau).*mock.?up/, "listing_link_back"], [/mock.?up|listing/, "listing_link"],
+  [/design.*back|back.*design|design.*sau/, "design_link_back"], [/design/, "design_link"], [/\bimage\b|ảnh/, "listing_link"],
   [/\bsku\b|sku/, "sku"], [/size|kích cỡ/, "size"], [/colou?r|màu/, "color"],
   [/quantity|\bqty\b|số lượng/, "quantity"], [/dimension|kích thước/, "dimension"],
   [/\bdate\b|ngày|created/, "order_date"], [/cost|price|giá|\btotal\b/, "cost"],
@@ -1799,9 +1858,15 @@ function formUpload(fid){
           const sc=cells.filter(x=>x && x.length<=60 && formGuess(x)).length*2 + (filled>=3?1:0); if(sc>best){ best=sc; hr=r; } }
         const row=(aoa[hr]||[]).map(x=>String(x||"").trim()); let n=row.length; while(n>0 && !row[n-1]) n--;
         if(!n) return toast("Sheet này không có hàng tiêu đề.",true);
-        const cols=[]; for(let c=0;c<n;c++) cols.push({ h:row[c], pre: hr ? aoa.slice(0,hr).map(rw=>String((rw||[])[c]??"")) : undefined });
-        if(hr) cols[0].sheet=sn;
-        formReview(fid, cols, f.name, hr); };
+        let ds=hr+1; /* dòng bắt đầu điền dữ liệu */
+        while(ds<aoa.length && ds<hr+6){ const cells=(aoa[ds]||[]).slice(0,n).map(x=>String(x||"").trim()); if(!cells.some(Boolean)) break;
+          const ex=cells.some(x=>/^https?:\/\//i.test(x) || /^ex[-_ ]|example|sample|^john$|^smith$/i.test(x));
+          const note=cells.some(x=>x.length>25 || /^(required|optional|bắt buộc|tùy chọn|tuỳ chọn)$/i.test(x));
+          if(ex || !note) break; ds++; }
+        const cols=[]; for(let c=0;c<n;c++) cols.push({ h:row[c], pre: hr ? aoa.slice(0,hr).map(rw=>String((rw||[])[c]??"")) : undefined,
+          post: ds>hr+1 ? aoa.slice(hr+1,ds).map(rw=>String((rw||[])[c]??"")) : undefined });
+        cols[0].sheet=sn;
+        formReview(fid, cols, f.name, hr, ds); };
       if(wb.SheetNames.length>1){
         openModal(`<div class="spread mb"><h2>Chọn sheet chứa form</h2><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
           <p class="small muted">File có ${wb.SheetNames.length} sheet — chọn sheet là form cần dùng:</p>
@@ -1812,7 +1877,7 @@ function formUpload(fid){
     rd.readAsArrayBuffer(f); };
   inp.click();
 }
-function formReview(fid, cols, fileName, hr){
+function formReview(fid, cols, fileName, hr, ds){
   cols = cols.map(c=>typeof c==="string"?{h:c}:c);
   const headers = cols.map(c=>c.h);
   window.__formCols=cols; window.__formHeaders=headers; window.__formFid=fid; window.__formFile=fileName;
@@ -1820,7 +1885,7 @@ function formReview(fid, cols, fileName, hr){
   const opt=(sel)=>FORM_FIELDS.map(f=>`<option value="${f.k}" ${f.k===sel?"selected":""}>${esc(f.label)}</option>`).join("");
   const rows=headers.map((h,i)=>`<tr><td class="small">${h?esc(h):`<i class="muted">(cột ${i+1} — không tiêu đề)</i>`}</td><td><select id="fm_${i}" style="min-width:150px">${opt(h?formGuess(h):"")}</select></td></tr>`).join("");
   openModal(`<div class="spread mb"><h2>Soát map cột — ${esc(fname)}</h2><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
-    ${hr?`<p class="small" style="background:#fef9c3;padding:6px 8px;border-radius:6px">📄 Tiêu đề nằm ở <b>dòng ${hr+1}</b> của file mẫu — khi xuất, tool giữ nguyên ${hr} dòng phía trên và điền dữ liệu từ <b>dòng ${hr+2}</b>, đúng như mẫu của xưởng.</p>`:""}
+    ${(hr||(ds&&ds>hr+1))?`<p class="small" style="background:#fef9c3;padding:6px 8px;border-radius:6px">📄 Tiêu đề ở <b>dòng ${hr+1}</b>${hr?`, giữ nguyên ${hr} dòng phía trên`:""}${ds>hr+1?`, giữ ${ds-hr-1} dòng ghi chú ngay dưới tiêu đề`:""} — dữ liệu điền từ <b>dòng ${(ds||hr+1)+1}</b>, đúng như mẫu của xưởng.</p>`:""}
     <p class="small muted">${headers.length} cột. Tool đã tự đoán nguồn dữ liệu cho mỗi cột — sửa lại nếu sai; cột nào tool không có dữ liệu để <b>"— để trống —"</b>.</p>
     <div class="tw" style="max-height:50vh"><table><tr><th>Cột trong form xưởng</th><th>Lấy dữ liệu từ</th></tr>${rows}</table></div>
     <div class="flex mt"><button class="btn btn-p" onclick="formSave()">💾 Lưu form</button><button class="btn" onclick="closeModal()">Huỷ</button></div>`);
@@ -1828,7 +1893,7 @@ function formReview(fid, cols, fileName, hr){
 function formSave(){
   const headers=window.__formHeaders||[], fid=window.__formFid, fileName=window.__formFile;
   const cols=window.__formCols||headers.map(h=>({h}));
-  const columns=headers.map((h,i)=>{ const c={ h, f:($("#fm_"+i)?$("#fm_"+i).value:"") }; if(cols[i] && cols[i].pre) c.pre=cols[i].pre; if(cols[i] && cols[i].sheet) c.sheet=cols[i].sheet; return c; });
+  const columns=headers.map((h,i)=>{ const c={ h, f:($("#fm_"+i)?$("#fm_"+i).value:"") }; if(cols[i] && cols[i].pre) c.pre=cols[i].pre; if(cols[i] && cols[i].post) c.post=cols[i].post; if(cols[i] && cols[i].sheet) c.sheet=cols[i].sheet; return c; });
   closeModal(); saveFactoryForm(fid, columns, fileName);
 }
 async function saveFactoryForm(fid, columns, fileName){
@@ -1863,22 +1928,40 @@ function exportFactoryForm(fid){
   const header = form.columns.map(c=>c.h);
   /* Đơn đi LABEL WALMART: báo trước khi xuất + ghi rõ trong file để xưởng in đúng label */
   const lwm=[...new Map(rs.filter(r=>isLabelWM(r.o)).map(r=>[r.o.id,r.o])).values()];
-  const hasLbl=form.columns.some(c=>formEff(c)==="label_link"), noteCol=form.columns.find(c=>{ const f=formEff(c); return f==="item_note"||f==="seller_note"; });
+  const FE=form.columns.map(c=>formEff(c, form.columns));
+  const hasLbl=FE.includes("label_link"), noteCol=form.columns.find((c,i)=>FE[i]==="item_note"||FE[i]==="seller_note");
   if(lwm.length && !confirm(`🏷 File này có ${lwm.length} ĐƠN ĐI LABEL WALMART:\n`+lwm.slice(0,15).map(o=>"• "+o.platform_order_id).join("\n")+(lwm.length>15?"\n…":"")
-      +`\n\n`+(hasLbl?`Cột «${form.columns.find(c=>formEff(c)==="label_link").h}» trong file có link file label.`:`⚠ Form của xưởng này KHÔNG có cột Label — phải gửi file label cho xưởng riêng (mở ở màn Đẩy xưởng, bấm 🏷).`)
+      +`\n\n`+(hasLbl?`Cột «${form.columns[FE.indexOf("label_link")].h}» trong file có link file label.`:`⚠ Form của xưởng này KHÔNG có cột Label — phải gửi file label cho xưởng riêng (mở ở màn Đẩy xưởng, bấm 🏷).`)
       +(noteCol?` Cột «${noteCol.h}» được ghi thêm «LABEL WM».`:"")
       +`\n\nKhi gửi xưởng: dặn in ĐÚNG file label này, không mua label khác.\nBấm OK để xuất file.`)) return;
-  const data = rs.map(r=>form.columns.map(c=>{ let v=fieldVal(formEff(c), r.o, r.it);
-    if(isLabelWM(r.o) && noteCol && c===noteCol) v="[LABEL WM - in đúng file label: "+String(r.o.label_link||"").trim()+"] "+v;
-    return v; }));
+  /* Form có cột Parent ID (Printposs): SP thứ 2+ của cùng 1 đơn -> bỏ trống Order ID + thông tin khách, Parent ID = Order ID.
+     Xếp các SP cùng đơn liền nhau để xưởng ghép đúng. */
+  const hasParent=FE.includes("parent_id");
+  if(hasParent){ const first=new Map(); rs.forEach((r,i)=>{ if(!first.has(r.o.id)) first.set(r.o.id,i); }); rs.sort((a,b)=>first.get(a.o.id)-first.get(b.o.id)); }
+  const CUST=new Set(["order_id","order_date","order_date_iso","platform","customer_name","first_name","last_name","customer_phone","customer_address","addr1","addr2","city","state","zip","country","label_link","label_fee","selling_account","seller","seller_note"]);
+  const seenO=new Set();
+  const data = rs.map(r=>{ const child = hasParent && seenO.has(r.o.id); seenO.add(r.o.id);
+    return form.columns.map((c,ci)=>{ const fk=FE[ci];
+      if(fk==="parent_id") return child ? String(r.o.platform_order_id||"") : "";
+      if(child && CUST.has(fk)) return "";
+      let v=fieldVal(fk, r.o, r.it);
+      if(isLabelWM(r.o) && noteCol && c===noteCol) v="[LABEL WM - in đúng file label: "+String(r.o.label_link||"").trim()+"] "+v;
+      return v; }); });
+  /* Form đòi địa chỉ tách cột: báo đơn tool chưa tách được (không có label riêng) để FFM điền tay trước khi gửi */
+  let addrWarn=[];
+  if(FE.includes("city") || FE.includes("zip")){ const seen=new Set();
+    rs.forEach(r=>{ if(seen.has(r.o.id)) return; seen.add(r.o.id); const lu=/^https?:\/\//i.test(String(r.o.label_link||"").trim()); if(lu) return;
+      const a=parseAddr(r.o.customer_address); if(!a.a1 || !a.city || !a.state || !a.zip || a.unsure) addrWarn.push(r.o.platform_order_id+(a.city&&a.unsure?` (tool đoán TP «${a.city}» — kiểm tra)`:"")); }); }
   /* Form có dòng hướng dẫn phía trên tiêu đề (mẫu riêng của xưởng) -> giữ nguyên, tiêu đề + dữ liệu đúng vị trí như file mẫu */
-  const nPre=Math.max(0, ...form.columns.map(c=>(c.pre||[]).length));
+  const nPre=Math.max(0, ...form.columns.map(c=>(c.pre||[]).length)), nPost=Math.max(0, ...form.columns.map(c=>(c.post||[]).length));
   const pre=[]; for(let r=0;r<nPre;r++) pre.push(form.columns.map(c=>(c.pre&&c.pre[r])||""));
-  const ws = XLSX.utils.aoa_to_sheet([...pre, header, ...data]);
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String((nPre && form.columns[0].sheet) || "Orders").slice(0,31));
+  const post=[]; for(let r=0;r<nPost;r++) post.push(form.columns.map(c=>(c.post&&c.post[r])||""));
+  const ws = XLSX.utils.aoa_to_sheet([...pre, header, ...post, ...data]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String(form.columns[0].sheet || "Orders").slice(0,31));
   const fname = (maps.factory[fid]?.name || "xuong").replace(/[\\/:*?"<>|]/g,"_");
   XLSX.writeFile(wb, `form_${fname}_${today()}.xlsx`);
   toast(`Đã xuất form ${fname}: ${rs.length} dòng${factoryFormFor(fid)===S.factoryForms._generic?" (Form chung)":""}.`);
+  if(addrWarn.length) setTimeout(()=>alert(`⚠ ${addrWarn.length} đơn cần soát địa chỉ — tool CHƯA tách được đủ (hoặc phải đoán) Địa chỉ / Thành phố / Bang / ZIP. Mở file, kiểm tra / điền tay trước khi gửi xưởng:\n`+addrWarn.slice(0,25).map(x=>"• "+x).join("\n")+(addrWarn.length>25?"\n…":"")), 300);
 }
 
 /* ================= CHI TIẾT ĐƠN (modal) ================= */
