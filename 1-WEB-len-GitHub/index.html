@@ -223,7 +223,7 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
 <button id="burger">☰</button>
 <div id="appShell" hidden>
   <aside id="sidebar">
-    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.16</span></div></div>
+    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.17</span></div></div>
     <div id="nav"></div>
     <div class="foot">
       <div class="row"><span id="userChip" class="clip" style="max-width:130px"></span>
@@ -341,6 +341,14 @@ const fmtMoney = (n,cur)=> n==null ? "" : (cur==="VND" ? Number(n).toLocaleStrin
 const today = ()=> new Date(Date.now() + 7*3600*1000).toISOString().slice(0,10);
 const isFFM = ()=> S.me && (S.me.role==="ffm" || S.me.role==="admin");
 const isAdmin = ()=> S.me && S.me.role==="admin";
+/* «Seller + FFM»: role = ffm (database cho mọi quyền FFM) + cột also_seller = true (giao diện mở thêm phần việc seller cho ĐƠN MÌNH ĐỨNG TÊN) */
+const alsoSeller = ()=> !!(S.me && S.me.role==="ffm" && S.me.also_seller);
+const pureFFM = ()=> !!(S.me && S.me.role==="ffm" && !S.me.also_seller);
+/* Được sửa các cột của seller (khách, design, label…) ở đơn này không */
+const sellerCan = o => !!o && canEditOrder(o) && (S.me.role!=="ffm" || (alsoSeller() && o.seller_id===S.me.id));
+/* Có phần việc seller (lọc «Đơn của tôi», báo tracking mới…) */
+const hasSellerJob = ()=> !!S.me && (S.me.role==="seller" || alsoSeller());
+const roleVi = p => p ? (p.role==="ffm" && p.also_seller ? "Seller + FFM" : (ROLE_VI[p.role]||p.role||"")) : "";
 
 function toast(msg, err=false){
   const el = document.createElement("div");
@@ -657,7 +665,7 @@ async function boot(){
   $("#authScreen").hidden = true; $("#pendingScreen").hidden = true;
   const _be = document.getElementById("bootErr"); if(_be) _be.remove();
   $("#appShell").hidden = false;
-  $("#userChip").textContent = me.full_name + " · " + (ROLE_VI[me.role]||me.role);
+  $("#userChip").textContent = me.full_name + " · " + roleVi(me);
   try{ await loadAll(); }catch(e){ fail(e); }
   buildNav();
   let _v=localStorage.getItem("ffm_view"); if(!_v||!MENU.some(m=>m.id===_v&&canSee(m))) _v="dash"; go(_v);
@@ -1224,7 +1232,7 @@ function renderTodo(){
       html += `<div class="card mb" style="border-color:var(--accent)"><h3>📬 ${isSellerRole?"Tracking mới cần up lên sàn":"Tracking mới seller chưa up lên sàn"} (${nn.length})</h3>
       <p class="small">${nl?`<b class="sla-red">${nl} đã quá hạn</b> · `:""}FFM đã điền mã vận đơn — copy lên sàn rồi bấm «Đã up sàn».</p>
       <button class="btn btn-p btn-sm mb" onclick="NT_VIEW.tab='todo';NT_VIEW.flt='';go('newtrk')">Mở tab Tracking mới →</button></div>`; } }
-  if(S.me.role==="seller" || isAdmin()){
+  if(S.me.role==="seller" || isAdmin() || alsoSeller()){
     html += `<div class="card mb"><h3>🔵 ${isSellerRole?"VIỆC CỦA BẠN":"MỤC SELLER"} — đơn thiếu điều kiện (${lack.length})${(!isSellerRole&&todoSellers.length)?`<select onchange="todoSeller=this.value;renderTodo()" style="margin-left:8px;font-size:13px;font-weight:400"><option value="">Tất cả seller</option>${todoSellers.map(x=>`<option ${todoSeller===x?"selected":""}>${esc(x)}</option>`).join("")}</select>`:""}</h3>
     <div class="tw" style="max-height:340px"><table><tr><th>Order ID</th><th>Seller</th><th>Sản phẩm</th><th>Thiếu</th><th>SLA</th></tr>
     ${lack.slice(0,200).map(r=>{ const c=readyChecks(r.o,r.it); const sla=slaInfo(r.it);
@@ -1625,7 +1633,7 @@ function renderOrders(){
     <tr><th><input type="checkbox" title="Chọn cả trang" onclick="selAll(this.checked)"></th>${ocSubHeader()}</tr>
     ${pageRows.map((r,_ri)=>{
       const { o, it } = r; const sla = slaInfo(it); const c = it?readyChecks(o,it):null;
-      const em=S.editMode, dS=(canEditOrder(o)&&S.me.role!=="ffm")?"":"disabled", dF=isFFM()?"":"disabled", dT=(canEditOrder(o)||isFFM())?"":"disabled", stO=x=>Object.entries(STATUS_VI).map(([k,v])=>`<option value="${k}" ${x===k?"selected":""}>${v}</option>`).join("");
+      const em=S.editMode, dS=sellerCan(o)?"":"disabled", dF=isFFM()?"":"disabled", dT=(canEditOrder(o)||isFFM())?"":"disabled", stO=x=>Object.entries(STATUS_VI).map(([k,v])=>`<option value="${k}" ${x===k?"selected":""}>${v}</option>`).join("");
       return `<tr onclick="rowOpen(event,'${o.id}','${it?it.id:''}')" class="orow${_grpCls[_ri]?(' '+_grpCls[_ri]):''}${it&&it.item_status==="cancelled"?' cancelled':''}${it&&it.item_status!=="cancelled"&&qtyN(it)>=QTY_HI?' qtyrow':''}${isLabelWM(o)?' lblwmrow':''}">
       <td onclick="event.stopPropagation()" style="text-align:center">${it?`<input type="checkbox" class="rsel" data-id="${it.id}" ${S.sel&&S.sel.has(it.id)?"checked":""} onclick="toggleSel('${it.id}',this.checked)">`:""}</td>
       <td class="oc-date nowrap">${em&&it?`<input type="date" id="g_order_date_${it.id}" value="${o.order_date||''}" onchange="gridSave('${it.id}')" ${dS}>`:fmtD(o.order_date)}</td>
@@ -3208,7 +3216,7 @@ function trkRenderLists(){
     <select title="Tính từ ngày đẩy xưởng (SP chưa có ngày đẩy thì tính từ ngày order)" onchange="TRK_VIEW.age=this.value;trkRenderLists()">
       ${opt("",v.age||"","Mọi thời gian")}${opt("7",v.age,"Đẩy trong 7 ngày gần đây")}${opt("30",v.age,"Đẩy trong 30 ngày gần đây")}${opt("old",v.age,"Cũ hơn 30 ngày")}</select>
     ${sellers.length>1 ? `<select title="Lọc theo seller đứng tên đơn" onchange="TRK_VIEW.seller=this.value;trkRenderLists()"><option value="">Tất cả seller</option>${sellers.map(x=>`<option value="${esc(x)}" ${v.seller===x?"selected":""}>${esc(x)}</option>`).join("")}</select>`:""}
-    ${S.me.role==="seller" && sellers.length>1 && sellers.includes(_trkMyName()) ? `<button class="btn btn-sm${v.seller===_trkMyName()?" btn-p":""}" title="Bật / tắt: chỉ xem sản phẩm thuộc đơn do bạn đứng tên" onclick="trkViewMine()">👤 Đơn của tôi</button>`:""}
+    ${hasSellerJob() && sellers.length>1 && sellers.includes(_trkMyName()) ? `<button class="btn btn-sm${v.seller===_trkMyName()?" btn-p":""}" title="Bật / tắt: chỉ xem sản phẩm thuộc đơn do bạn đứng tên" onclick="trkViewMine()">👤 Đơn của tôi</button>`:""}
     <select title="Thứ tự các dòng trong từng xưởng" onchange="TRK_VIEW.sort=this.value;trkRenderLists()">
       ${opt("urgent",v.sort||"urgent","Xếp: gấp nhất trước")}${opt("wait",v.sort,"Xếp: chờ lâu nhất trước")}${opt("recent",v.sort,"Xếp: mới đẩy trước")}${opt("oid",v.sort,"Xếp: theo Order ID")}${opt("seller",v.sort,"Xếp: theo seller")}</select>
     <label class="flex" style="margin:0"><input type="checkbox" style="width:auto" ${v.all?"checked":""} onchange="TRK_VIEW.all=this.checked;trkRenderLists()"> Gồm cả SP chưa đẩy xưởng</label>
@@ -4018,18 +4026,19 @@ function ntRows(kind){
   const out=[...g.values()]; for(const x of out) x.sla=trkSla({ o:x.o, it:x.its[0] });
   return out;
 }
-function _ntMineOn(){ return !!S.me && S.me.role==="seller" && NT_VIEW.mine!==false; }
+/* Seller: mặc định chỉ đơn mình. Seller + FFM: mặc định xem hết (việc FFM), bấm «Đơn của tôi» để lọc */
+function _ntMineOn(){ return !!S.me && (S.me.role==="seller" ? NT_VIEW.mine!==false : (alsoSeller() && NT_VIEW.mine===true)); }
 /* Số dòng "của tôi" còn phải up: seller = đơn mình đứng tên; FFM/Admin = toàn bộ còn tồn */
 function ntMyCount(){
   try{ if(!S.me || !ntReady()) return { n:0, late:0 };
-    let rows=ntRows("todo"); if(S.me.role==="seller") rows=rows.filter(x=>x.o.seller_id===S.me.id);
+    let rows=ntRows("todo"); if(hasSellerJob()) rows=rows.filter(x=>x.o.seller_id===S.me.id);
     return { n:rows.length, late:rows.filter(x=>x.sla && x.sla.hrs<0).length }; }catch(_){ return { n:0, late:0 }; }
 }
 /* Gọi mỗi lần vẽ menu: số đếm trên tiêu đề tab trình duyệt + báo khi FFM vừa điền thêm mã cho đơn của seller đang mở tool */
 function ntNotify(){
   try{
     if(!S.me || typeof document==="undefined") return;
-    const mine = S.me.role==="seller"; const n = ntReady() ? ntMyCount().n : 0;
+    const mine = hasSellerJob(); const n = ntReady() ? ntMyCount().n : 0;
     document.title = (mine && n ? "("+n+") " : "") + NT_TITLE;
     if(mine && _ntSeen!=null && n>_ntSeen) toast(`📬 Có ${n-_ntSeen} tracking mới cho đơn của bạn — mở tab «Tracking mới» để up lên sàn.`);
     _ntSeen = n;
@@ -4052,7 +4061,7 @@ function renderNewTrk(){
   <p class="sub">Mã vận đơn <b>FFM vừa điền</b> cho đơn chờ xưởng. Seller copy lên sàn rồi bấm <b>«Đã up sàn»</b> — dòng đó rời danh sách. Hạn = ngày order + ${TRK_DL_DAYS} ngày (lag time). Tracking seller tự nhập lúc lên đơn không nằm ở đây.</p>`;
   if(!ntReady()){ NT_CUR=[];
     $("#view").innerHTML = head+`<div class="card">⚙ Tab này cần cài thêm <b>một lần</b> trên Supabase. ${isAdmin()?`Chạy file <b>2-SQL-len-Supabase\\them_tracking_moi.sql</b> trong SQL Editor, rồi mở lại web và bấm Ctrl+Shift+R.`:`Nhờ Admin chạy file cài đặt, sau đó tải lại trang.`}</div>`; return; }
-  const v=NT_VIEW, seller=S.me.role==="seller", mine=_ntMineOn(), done=v.tab==="done";
+  const v=NT_VIEW, seller=hasSellerJob(), mine=_ntMineOn(), done=v.tab==="done";
   const sellers = mine ? [] : [...new Set(ntRows(done?"done":"todo").map(x=>sellerName(x.o)).filter(x=>x && x!=="—"))].sort((a,b)=>a.localeCompare(b));
   if(v.seller && !mine && !sellers.includes(v.seller)) v.seller="";
   const T=_ntScope("todo"), Dn=_ntScope("done");
@@ -4131,7 +4140,7 @@ function renderNewTrk(){
 }
 function ntTab(tab, flt){ NT_VIEW.tab=tab; NT_VIEW.flt=flt||""; renderNewTrk(); }
 function ntAcc(k){ NT_VIEW.acc = (k===undefined ? null : String(k)); renderNewTrk(); }
-function ntSeller(nm){ NT_VIEW.seller=nm||""; if(S.me.role==="seller" && nm) NT_VIEW.mine=false; renderNewTrk(); }
+function ntSeller(nm){ NT_VIEW.seller=nm||""; if(hasSellerJob() && nm) NT_VIEW.mine=false; renderNewTrk(); }
 function ntMine(){ NT_VIEW.mine = !_ntMineOn(); if(NT_VIEW.mine) NT_VIEW.seller=""; renderNewTrk(); }
 function ntReset(){ Object.assign(NT_VIEW, { flt:"", acc:null, seller:"", q:"" }); renderNewTrk(); }
 function ntQ(el){ NT_VIEW.q=el.value; clearTimeout(window._ntQT);
@@ -4139,7 +4148,7 @@ function ntQ(el){ NT_VIEW.q=el.value; clearTimeout(window._ntQT);
 function ntCopy(el){ const t=el && el.dataset ? el.dataset.c : ""; if(!t) return; copyText(t); NT_COPIED.add(t);
   const i=el.dataset.i; const x=(i!=null && i!=="") ? NT_CUR[+i] : null;
   /* seller copy tracking của 1 dòng = đang xử lý dòng đó -> tự tích sẵn (chỉ là tích chọn, chưa ghi gì) */
-  if(x && S.me.role==="seller" && NT_VIEW.tab!=="done" && canEditOrder(x.o)) NT_SEL.add(x.k);
+  if(x && hasSellerJob() && NT_VIEW.tab!=="done" && canEditOrder(x.o) && (S.me.role==="seller" || x.o.seller_id===S.me.id)) NT_SEL.add(x.k);
   if(S.view==="newtrk") renderNewTrk();
 }
 /* Tích 1 dòng; giữ Shift = tích / bỏ tích cả dải từ dòng vừa tích trước đó */
@@ -4723,7 +4732,9 @@ function renderUsers(){
   const labels = Object.keys(labelCount).sort((a,b)=>labelCount[b]-labelCount[a] || a.localeCompare(b));
   const scopeSel = (id,k,v)=>`<select id="${id}_${k}">${["none","own","team","all"].map(s=>`<option value="${s}" ${v===s?"selected":""}>${SCOPE_VI[s]}</option>`).join("")}</select>`;
   const teamInp = (id,v)=>`<input id="${id}_team" value="${esc(v||"")}" style="width:64px" placeholder="A/B…" title="Nhóm (để trống = không nhóm). Cần khi Xem=Nhóm.">`;
-  const roleSel = (id,v)=>`<select id="${id}_role">${["seller","ffm","admin"].map(r=>`<option value="${r}" ${v===r?"selected":""}>${ROLE_VI[r]}</option>`).join("")}</select>`;
+  const _hasAS = S.profiles.some(x=>"also_seller" in x);
+  const roleSel = (id,v,p)=>{ const cur = (v==="ffm" && p && p.also_seller) ? "seller_ffm" : v;
+    return `<select id="${id}_role" title="Seller + FFM = 1 người vừa lên đơn (đơn mình đứng tên) vừa làm FFM (đẩy xưởng, tracking, tích Đã up sàn…). Nên để Xem/Sửa = Tất cả.">${["seller","ffm","seller_ffm","admin"].map(r=>`<option value="${r}" ${cur===r?"selected":""}>${r==="seller_ffm"?"Seller + FFM"+(_hasAS?"":" (cần chạy SQL)"):ROLE_VI[r]}</option>`).join("")}</select>`; };
   const labelSel = (id,v)=>`<select id="${id}_label"><option value="">— không gán —</option>${labels.map(l=>`<option value="${esc(l)}" ${v===l?"selected":""}>${esc(l)}${labelCount[l]?` · ${labelCount[l]} đơn`:" · (0)"}</option>`).join("")}</select>`;
 
   $("#view").innerHTML = `
@@ -4732,7 +4743,7 @@ function renderUsers(){
   <div class="card mb"><h3>⏳ Chờ phê duyệt (${pend.length})</h3>
   ${pend.length?`<div class="tw"><table><tr><th>Họ tên</th><th>Email</th><th>Vai trò</th><th>Nhóm</th><th>Xem</th><th>Sửa</th><th>Xoá</th><th>Seller cũ (nhận đơn)</th><th></th></tr>
   ${pend.map(p=>`<tr><td><b>${esc(p.full_name)}</b></td><td class="small">${esc(p.email||"")}</td>
-  <td>${roleSel("u"+p.id.slice(0,8), p.role)}</td>
+  <td>${roleSel("u"+p.id.slice(0,8), p.role, p)}</td>
   <td>${teamInp("u"+p.id.slice(0,8), p.team)}</td>
   <td>${scopeSel("u"+p.id.slice(0,8),"v",p.view_scope)}</td><td>${scopeSel("u"+p.id.slice(0,8),"e",p.edit_scope)}</td><td>${scopeSel("u"+p.id.slice(0,8),"d",p.delete_scope)}</td>
   <td>${labelSel("u"+p.id.slice(0,8), p.seller_label)}</td>
@@ -4741,7 +4752,7 @@ function renderUsers(){
   <div class="card"><h3>👥 Người dùng đã duyệt (${ok.length})</h3>
   <div class="tw"><table><tr><th>Họ tên</th><th>Email</th><th>Vai trò</th><th>Nhóm</th><th>Xem</th><th>Sửa</th><th>Xoá</th><th>Seller cũ</th><th>Trạng thái</th><th></th></tr>
   ${ok.map(p=>`<tr><td><input id="u${p.id.slice(0,8)}_name" value="${esc(p.full_name||'')}" style="width:130px" title="Sửa tên hiển thị">${p.id===S.me.id?' <span class="badge b-blue">bạn</span>':""}</td><td class="small">${esc(p.email||"")}</td>
-  <td>${roleSel("u"+p.id.slice(0,8), p.role)}</td>
+  <td>${roleSel("u"+p.id.slice(0,8), p.role, p)}</td>
   <td>${teamInp("u"+p.id.slice(0,8), p.team)}</td>
   <td>${scopeSel("u"+p.id.slice(0,8),"v",p.view_scope)}</td><td>${scopeSel("u"+p.id.slice(0,8),"e",p.edit_scope)}</td><td>${scopeSel("u"+p.id.slice(0,8),"d",p.delete_scope)}</td>
   <td>${labelSel("u"+p.id.slice(0,8), p.seller_label)}</td>
@@ -4756,10 +4767,16 @@ function readUserForm(id){
   const f = { role:$(`#${k}_role`).value, view_scope:$(`#${k}_v`).value, edit_scope:$(`#${k}_e`).value,
     delete_scope:$(`#${k}_d`).value, seller_label:$(`#${k}_label`).value||null, team:($(`#${k}_team`)?$(`#${k}_team`).value.trim()||null:null) };
   const nm = $(`#${k}_name`); if(nm && nm.value.trim()) f.full_name = nm.value.trim();
+  /* «Seller + FFM» lưu thành role=ffm + also_seller=true */
+  const hasAS = S.profiles.some(x=>"also_seller" in x);
+  if(f.role==="seller_ffm"){
+    if(!hasAS){ toast("Chưa bật được «Seller + FFM»: Admin chạy file 2-SQL-len-Supabase\\them_quyen_seller_ffm.sql trên Supabase (1 lần) rồi Tải lại.", true); return null; }
+    f.role="ffm"; f.also_seller=true; }
+  else if(hasAS) f.also_seller=false;
   return f;
 }
 async function approveUser(id){
-  const f = readUserForm(id);
+  const f = readUserForm(id); if(!f) return;
   const { error } = await db.from("profiles").update({ ...f, approved:true }).eq("id", id);
   if(error) return fail(error);
   let claimed = 0;
@@ -4772,7 +4789,7 @@ async function approveUser(id){
   await reloadData();
 }
 async function saveUser(id){
-  const f = readUserForm(id);
+  const f = readUserForm(id); if(!f) return;
   const p = S.profiles.find(x=>x.id===id);
   const { error } = await db.from("profiles").update(f).eq("id", id);
   if(error) return fail(error);
@@ -4916,7 +4933,7 @@ function renderSheet(){
     <tr><th></th><th>Order ID</th><th style="min-width:110px">Khách</th><th style="min-width:90px">SĐT</th><th style="min-width:150px">Địa chỉ</th><th style="min-width:110px">Label</th><th>Ngày</th>
       <th style="min-width:150px">Template</th><th>Size</th><th>Color</th><th>SL</th><th style="min-width:110px">Design</th><th>✓</th>
       <th>Xưởng</th><th style="min-width:100px">Order FFM</th><th style="min-width:120px">Tracking</th><th>Carrier</th><th>Ngày đẩy</th><th>Chi phí</th><th style="min-width:110px">Trạng thái</th></tr>
-    ${page.map(r=>{ const {o,it}=r; const dS=(canEditOrder(o) && S.me.role!=="ffm")?"":"disabled", dF=isFFM()?"":"disabled";
+    ${page.map(r=>{ const {o,it}=r; const dS=sellerCan(o)?"":"disabled", dF=isFFM()?"":"disabled";
       return `<tr>
       <td class="center"><span class="cpy2" onclick="copyCotik('${it.id}')" title="Copy Khách·SĐT·Địa chỉ cho Cotik" style="cursor:pointer">📋</span></td>
       <td class="nowrap"><a href="#" onclick="openOrder('${o.id}');return false">${esc(o.platform_order_id)}</a></td>
@@ -4965,7 +4982,7 @@ function openCellEditor(itemId, field, label){
   const orderLevel=["customer_name","customer_contact","customer_address","label_link"].includes(field);
   const ffmField=["tracking_number","factory_order_id","carrier"].includes(field);
   const cur = orderLevel ? (o[field]||"") : (it[field]||"");
-  const canEdit = ffmField ? isFFM() : (canEditOrder(o) && S.me.role!=="ffm");
+  const canEdit = ffmField ? isFFM() : sellerCan(o);
   openModal(`<div class="spread mb"><h2>${esc(label)} — đơn ${esc(o.platform_order_id)}</h2><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
   <textarea id="cellEd" rows="5" style="width:100%" ${canEdit?"":"disabled"}>${esc(cur)}</textarea>
   <div class="flex mt">${canEdit?`<button class="btn btn-p" onclick="saveCellEditor('${itemId}','${field}',${orderLevel})">💾 Lưu</button>`:`<span class="small muted">Chỉ xem</span>`}
@@ -5030,7 +5047,7 @@ async function gridSave(itemId){
   const o=maps.order[it.order_id]; if(!o) return;
   const val=f=>{ const el=$(`#g_${f}_${itemId}`); return el?el.value:undefined; };
   const tr=v=>v==null?null:(String(v).trim()||null);
-  const sOk=canEditOrder(o) && S.me.role!=="ffm", fOk=isFFM();
+  const sOk=sellerCan(o), fOk=isFFM();
   try{
     if(sOk){
       /* Chỉ gửi trường cấp ĐƠN nào THỰC SỰ khác dữ liệu hiện tại
@@ -5216,7 +5233,7 @@ function renderProfile(){
     <label>Họ tên hiển thị</label><input id="pfName" value="${esc(p.full_name)}" style="width:100%">
     <label>Email</label><input value="${esc(p.email||S.user.email||"")}" disabled style="width:100%">
     <div class="flex mt">
-      <span class="badge b-blue">${ROLE_VI[p.role]}</span>
+      <span class="badge b-blue">${roleVi(p)}</span>
       <span class="badge b-gray">Xem: ${SCOPE_VI[p.view_scope]}</span>
       <span class="badge b-gray">Sửa: ${SCOPE_VI[p.edit_scope]}</span>
       <span class="badge b-gray">Xoá: ${SCOPE_VI[p.delete_scope]}</span>
@@ -5249,7 +5266,7 @@ async function saveProfile(){
   if(!name) return toast("Nhập họ tên.", true);
   const { error } = await db.from("profiles").update({ full_name:name }).eq("id", S.me.id);
   if(error) return fail(error);
-  S.me.full_name = name; $("#userChip").textContent = name+" · "+(ROLE_VI[S.me.role]||"");
+  S.me.full_name = name; $("#userChip").textContent = name+" · "+roleVi(S.me);
   toast("Đã lưu hồ sơ.");
 }
 
