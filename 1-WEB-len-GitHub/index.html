@@ -223,7 +223,7 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
 <button id="burger">☰</button>
 <div id="appShell" hidden>
   <aside id="sidebar">
-    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.17</span></div></div>
+    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.18</span></div></div>
     <div id="nav"></div>
     <div class="foot">
       <div class="row"><span id="userChip" class="clip" style="max-width:130px"></span>
@@ -1727,7 +1727,7 @@ const FORM_FIELDS = [
   {k:"selling_account",label:"TK bán"},{k:"seller",label:"Seller"},
   {k:"customer_name",label:"Tên khách"},{k:"customer_phone",label:"SĐT khách"},{k:"customer_address",label:"Địa chỉ khách"},
   {k:"product_name",label:"Tên sản phẩm"},{k:"product_type",label:"Product Type"},{k:"dimension",label:"Dimension"},
-  {k:"sku",label:"SKU"},{k:"listing_link",label:"Link SP"},{k:"listing_link_back",label:"Link SP mặt sau"},{k:"size",label:"Size"},{k:"color",label:"Color"},{k:"quantity",label:"Số lượng"},
+  {k:"sku",label:"SKU"},{k:"listing_link",label:"Link SP / Mockup"},{k:"listing_link_back",label:"Mockup mặt sau (Link SP sau)"},{k:"size",label:"Size"},{k:"color",label:"Color"},{k:"quantity",label:"Số lượng"},
   {k:"design_link",label:"Link Design (mặt trước)"},{k:"design_link_back",label:"Link Design mặt sau"},{k:"order_design_code",label:"Order Design"},{k:"confirm",label:"Trạng thái Design"},
   {k:"item_note",label:"Note SP"},{k:"seller_note",label:"Note đơn"},
   {k:"factory_name",label:"Tên xưởng"},{k:"factory_order_id",label:"Order FFM"},
@@ -1750,6 +1750,18 @@ const FORM_GET = {
   pushed_at:(o,it)=>fmtD(it?.pushed_at), deadline_ship:(o,it)=>fmtD(it?.deadline_ship),
   cost:(o,it)=>it?.fulfillment_cost, currency:(o,it)=>it?.cost_currency, label_link:(o,it)=>{ const v=String(o.label_link||"").trim(); return (/walmart/i.test(String(o.platform||"")) && !/^https?:\/\//i.test(v)) ? "" : v; }, label_fee:(o,it)=>o.label_fee,
 };
+/* Cột form xưởng -> lấy dữ liệu gì, có SỬA các map sai đã lưu từ trước (07/12/2026: mọi cột Mockup bị để trống,
+   cột Design BACK / tay áo / mũ… lấy nhầm design MẶT TRƯỚC, Address line 2 lặp lại cả địa chỉ). Map người dùng chọn khác thì giữ nguyên. */
+const _FORM_PART=/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside/;
+function formEff(c){
+  const f=c.f||"", t=String(c.h||"").trim().toLowerCase(), g=formGuess(t);
+  if(!f && (g==="listing_link" || g==="listing_link_back")) return g;
+  if(f==="design_link"){ if(g==="design_link_back" || g==="listing_link" || g==="listing_link_back") return g;
+    if(_FORM_PART.test(t)) return ""; }
+  if(f==="listing_link" && g==="listing_link_back") return g;
+  if(f==="customer_address" && /address.*2|line\s*2/.test(t)) return "";
+  return f;
+}
 function fieldVal(k,o,it){ const g=FORM_GET[k]; if(!g) return ""; const v=g(o,it); return v==null?"":String(v); }
 const FORM_GUESS = [
   [/order\s*id|order_?id|order\s*number|^id$/, "order_id"],
@@ -1759,10 +1771,12 @@ const FORM_GUESS = [
   [/product'?s?\s*name|product\s*name|title|tên sản phẩm|\bproduct\b/, "product_name"],
   [/first\s*name/, "customer_name"], [/last\s*name/, ""],
   [/shipping\s*name|recipient|full\s*name|customer\s*name|^name$/, "customer_name"],
-  [/phone|telephone|sđt|điện thoại/, "customer_phone"], [/address/, "customer_address"],
+  [/phone|telephone|sđt|điện thoại/, "customer_phone"], [/address.*2|line\s*2|\bapt\b|suite/, ""], [/address/, "customer_address"],
   [/city|state|region|province|zip|post\s*code|postcode|country|zipcode/, ""],
   [/order\s*design/, "order_design_code"],
-  [/design.*back|back.*design|design.*sau/, "design_link_back"], [/design/, "design_link"], [/mockup|mock up|\bimage\b|ảnh/, ""],
+  [/mock.?up.*(back|sau)|(back|sau).*mock.?up/, "listing_link_back"], [/mock.?up|\bimage\b|ảnh|listing/, "listing_link"],
+  [/sleeve|hood|placket|chest|pocket|collar|tay áo|\bmũ\b|neck|inside/, ""],
+  [/design.*back|back.*design|design.*sau/, "design_link_back"], [/design/, "design_link"],
   [/\bsku\b|sku/, "sku"], [/size|kích cỡ/, "size"], [/colou?r|màu/, "color"],
   [/quantity|\bqty\b|số lượng/, "quantity"], [/dimension|kích thước/, "dimension"],
   [/\bdate\b|ngày|created/, "order_date"], [/cost|price|giá|\btotal\b/, "cost"],
@@ -1838,12 +1852,12 @@ function exportFactoryForm(fid){
   const header = form.columns.map(c=>c.h);
   /* Đơn đi LABEL WALMART: báo trước khi xuất + ghi rõ trong file để xưởng in đúng label */
   const lwm=[...new Map(rs.filter(r=>isLabelWM(r.o)).map(r=>[r.o.id,r.o])).values()];
-  const hasLbl=form.columns.some(c=>c.f==="label_link"), noteCol=form.columns.find(c=>c.f==="item_note"||c.f==="seller_note");
+  const hasLbl=form.columns.some(c=>formEff(c)==="label_link"), noteCol=form.columns.find(c=>{ const f=formEff(c); return f==="item_note"||f==="seller_note"; });
   if(lwm.length && !confirm(`🏷 File này có ${lwm.length} ĐƠN ĐI LABEL WALMART:\n`+lwm.slice(0,15).map(o=>"• "+o.platform_order_id).join("\n")+(lwm.length>15?"\n…":"")
-      +`\n\n`+(hasLbl?`Cột «${form.columns.find(c=>c.f==="label_link").h}» trong file có link file label.`:`⚠ Form của xưởng này KHÔNG có cột Label — phải gửi file label cho xưởng riêng (mở ở màn Đẩy xưởng, bấm 🏷).`)
+      +`\n\n`+(hasLbl?`Cột «${form.columns.find(c=>formEff(c)==="label_link").h}» trong file có link file label.`:`⚠ Form của xưởng này KHÔNG có cột Label — phải gửi file label cho xưởng riêng (mở ở màn Đẩy xưởng, bấm 🏷).`)
       +(noteCol?` Cột «${noteCol.h}» được ghi thêm «LABEL WM».`:"")
       +`\n\nKhi gửi xưởng: dặn in ĐÚNG file label này, không mua label khác.\nBấm OK để xuất file.`)) return;
-  const data = rs.map(r=>form.columns.map(c=>{ let v=fieldVal(c.f, r.o, r.it);
+  const data = rs.map(r=>form.columns.map(c=>{ let v=fieldVal(formEff(c), r.o, r.it);
     if(isLabelWM(r.o) && noteCol && c===noteCol) v="[LABEL WM - in đúng file label: "+String(r.o.label_link||"").trim()+"] "+v;
     return v; }));
   const ws = XLSX.utils.aoa_to_sheet([header, ...data]);
@@ -4262,10 +4276,10 @@ function pushXlsx(fid){
   { const lwm=[...new Set(rs.filter(r=>isLabelWM(r.o)).map(r=>r.o.platform_order_id))];
     if(lwm.length) toast(`🏷 Batch có ${lwm.length} đơn đi LABEL WALMART (${lwm.slice(0,3).join(", ")}${lwm.length>3?"…":""}) — cột Note đã ghi rõ, nhớ gửi kèm file label cho xưởng.`); }
   xlsxDownload(`batch_${fname}_${today()}.xlsx`,
-    ["Order ID","Customer Name","Phone","Address","Product","Product Type","Size","Color","Qty","Design Link","Dimension","Label","Tracking","Note"],
+    ["Order ID","Customer Name","Phone","Address","Product","Product Type","Size","Color","Qty","Design Link","Design Back","Mockup","Mockup Back","Dimension","Label","Tracking","Note"],
     rs.map(r=>[r.o.platform_order_id, r.o.customer_name||"", r.o.customer_contact||"", r.o.customer_address||"",
       r.it.product_title||itemLabel(r.it), r.it.product_type||"", r.it.size||"", r.it.color||"", r.it.quantity,
-      r.it.design_link||"", r.it.dimension||"", r.o.label_link||"", r.it.tracking_number||r.o.tracking_number||"", (isLabelWM(r.o)?"[LABEL WM - dùng đúng file label] ":"")+(r.o.seller_note||"")]));
+      r.it.design_link||"", r.it.design_link_back||"", r.it.listing_link||"", r.it.listing_link_back||"", r.it.dimension||"", r.o.label_link||"", r.it.tracking_number||r.o.tracking_number||"", (isLabelWM(r.o)?"[LABEL WM - dùng đúng file label] ":"")+(r.o.seller_note||"")]));
   toast(`Đã xuất batch ${rs.length} SP cho ${fname}.`);
 }
 const pushCsv = pushXlsx;   /* tên cũ, giữ để không vỡ chỗ gọi khác */
