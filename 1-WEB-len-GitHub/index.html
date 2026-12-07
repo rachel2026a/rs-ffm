@@ -223,7 +223,7 @@ th.oc-cust,th.oc-prod,th.oc-design,th.oc-factory{border-left:2px solid #c7d2de}
 <button id="burger">☰</button>
 <div id="appShell" hidden>
   <aside id="sidebar">
-    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.18</span></div></div>
+    <div class="logo"><div class="mark">R</div><div><b>RS FFM</b><span>Fulfillment POD · v4.19</span></div></div>
     <div id="nav"></div>
     <div class="foot">
       <div class="row"><span id="userChip" class="clip" style="max-width:130px"></span>
@@ -1791,10 +1791,17 @@ function formUpload(fid){
   inp.onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader();
     rd.onload=ev=>{ try{
       const wb=XLSX.read(ev.target.result,{type:"array"});
-      const pick=(sn)=>{ const ws=wb.Sheets[sn]; const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:""});
-        const headers=((aoa[0]||[]).map(x=>String(x||"").trim())).filter(x=>x);
-        if(!headers.length) return toast("Sheet này không có hàng tiêu đề.",true);
-        formReview(fid, headers, f.name); };
+      const pick=(sn)=>{ const ws=wb.Sheets[sn]; const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:false});
+        /* Form mẫu của xưởng hay có vài dòng hướng dẫn phía trên (vd Fill_Template Menprint: tiêu đề ở dòng 6, dữ liệu từ dòng 7).
+           Tìm dòng tiêu đề = dòng (trong 25 dòng đầu) có nhiều ô nhận ra được nhất; giữ nguyên VỊ TRÍ cột (kể cả cột trống) */
+        let hr=0, best=-1;
+        for(let r=0;r<Math.min(aoa.length,25);r++){ const cells=(aoa[r]||[]).map(x=>String(x||"").trim()); const filled=cells.filter(Boolean).length;
+          const sc=cells.filter(x=>x && x.length<=60 && formGuess(x)).length*2 + (filled>=3?1:0); if(sc>best){ best=sc; hr=r; } }
+        const row=(aoa[hr]||[]).map(x=>String(x||"").trim()); let n=row.length; while(n>0 && !row[n-1]) n--;
+        if(!n) return toast("Sheet này không có hàng tiêu đề.",true);
+        const cols=[]; for(let c=0;c<n;c++) cols.push({ h:row[c], pre: hr ? aoa.slice(0,hr).map(rw=>String((rw||[])[c]??"")) : undefined });
+        if(hr) cols[0].sheet=sn;
+        formReview(fid, cols, f.name, hr); };
       if(wb.SheetNames.length>1){
         openModal(`<div class="spread mb"><h2>Chọn sheet chứa form</h2><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
           <p class="small muted">File có ${wb.SheetNames.length} sheet — chọn sheet là form cần dùng:</p>
@@ -1805,19 +1812,23 @@ function formUpload(fid){
     rd.readAsArrayBuffer(f); };
   inp.click();
 }
-function formReview(fid, headers, fileName){
-  window.__formHeaders=headers; window.__formFid=fid; window.__formFile=fileName;
+function formReview(fid, cols, fileName, hr){
+  cols = cols.map(c=>typeof c==="string"?{h:c}:c);
+  const headers = cols.map(c=>c.h);
+  window.__formCols=cols; window.__formHeaders=headers; window.__formFid=fid; window.__formFile=fileName;
   const fname = fid==="_generic"?"Form chung":(maps.factory[fid]?.name||"?");
   const opt=(sel)=>FORM_FIELDS.map(f=>`<option value="${f.k}" ${f.k===sel?"selected":""}>${esc(f.label)}</option>`).join("");
-  const rows=headers.map((h,i)=>`<tr><td class="small">${esc(h)}</td><td><select id="fm_${i}" style="min-width:150px">${opt(formGuess(h))}</select></td></tr>`).join("");
+  const rows=headers.map((h,i)=>`<tr><td class="small">${h?esc(h):`<i class="muted">(cột ${i+1} — không tiêu đề)</i>`}</td><td><select id="fm_${i}" style="min-width:150px">${opt(h?formGuess(h):"")}</select></td></tr>`).join("");
   openModal(`<div class="spread mb"><h2>Soát map cột — ${esc(fname)}</h2><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
+    ${hr?`<p class="small" style="background:#fef9c3;padding:6px 8px;border-radius:6px">📄 Tiêu đề nằm ở <b>dòng ${hr+1}</b> của file mẫu — khi xuất, tool giữ nguyên ${hr} dòng phía trên và điền dữ liệu từ <b>dòng ${hr+2}</b>, đúng như mẫu của xưởng.</p>`:""}
     <p class="small muted">${headers.length} cột. Tool đã tự đoán nguồn dữ liệu cho mỗi cột — sửa lại nếu sai; cột nào tool không có dữ liệu để <b>"— để trống —"</b>.</p>
     <div class="tw" style="max-height:50vh"><table><tr><th>Cột trong form xưởng</th><th>Lấy dữ liệu từ</th></tr>${rows}</table></div>
     <div class="flex mt"><button class="btn btn-p" onclick="formSave()">💾 Lưu form</button><button class="btn" onclick="closeModal()">Huỷ</button></div>`);
 }
 function formSave(){
   const headers=window.__formHeaders||[], fid=window.__formFid, fileName=window.__formFile;
-  const columns=headers.map((h,i)=>({ h, f:($("#fm_"+i)?$("#fm_"+i).value:"") }));
+  const cols=window.__formCols||headers.map(h=>({h}));
+  const columns=headers.map((h,i)=>{ const c={ h, f:($("#fm_"+i)?$("#fm_"+i).value:"") }; if(cols[i] && cols[i].pre) c.pre=cols[i].pre; if(cols[i] && cols[i].sheet) c.sheet=cols[i].sheet; return c; });
   closeModal(); saveFactoryForm(fid, columns, fileName);
 }
 async function saveFactoryForm(fid, columns, fileName){
@@ -1860,8 +1871,11 @@ function exportFactoryForm(fid){
   const data = rs.map(r=>form.columns.map(c=>{ let v=fieldVal(formEff(c), r.o, r.it);
     if(isLabelWM(r.o) && noteCol && c===noteCol) v="[LABEL WM - in đúng file label: "+String(r.o.label_link||"").trim()+"] "+v;
     return v; }));
-  const ws = XLSX.utils.aoa_to_sheet([header, ...data]);
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Orders");
+  /* Form có dòng hướng dẫn phía trên tiêu đề (mẫu riêng của xưởng) -> giữ nguyên, tiêu đề + dữ liệu đúng vị trí như file mẫu */
+  const nPre=Math.max(0, ...form.columns.map(c=>(c.pre||[]).length));
+  const pre=[]; for(let r=0;r<nPre;r++) pre.push(form.columns.map(c=>(c.pre&&c.pre[r])||""));
+  const ws = XLSX.utils.aoa_to_sheet([...pre, header, ...data]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, String((nPre && form.columns[0].sheet) || "Orders").slice(0,31));
   const fname = (maps.factory[fid]?.name || "xuong").replace(/[\\/:*?"<>|]/g,"_");
   XLSX.writeFile(wb, `form_${fname}_${today()}.xlsx`);
   toast(`Đã xuất form ${fname}: ${rs.length} dòng${factoryFormFor(fid)===S.factoryForms._generic?" (Form chung)":""}.`);
